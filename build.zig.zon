@@ -13,16 +13,16 @@
     },
     .dependencies = .{
         .zvalue = .{
-            .url = "https://github.com/carlos-sweb/z-value/archive/refs/tags/v0.1.8.tar.gz",
-            .hash = "zvalue-0.1.0-DI9AtW7EAQAq-wX4fElt0lgoUV1InWllJmKoigzztECo",
+            .url = "https://github.com/carlos-sweb/z-value/archive/refs/tags/v0.1.9.tar.gz",
+            .hash = "zvalue-0.1.0-DI9AtXHMAQDQ2EwmVLh-Lnm8r4yXUZ-5EB1jwADvzRd1",
         },
         .znumber = .{
             .url = "https://github.com/carlos-sweb/z-number/archive/refs/tags/v0.1.0.tar.gz",
             .hash = "znumber-0.1.0-ZBd29k1PdAD3V_SXlyBTBM0R0duQq2PMC4bOHMNch2Yd",
         },
         .zbuffer = .{
-            .url = "https://github.com/carlos-sweb/z-buffer/archive/refs/tags/v0.1.2.tar.gz",
-            .hash = "zbuffer-0.1.0-bUHCsLbNAACFgIa6_Fkp5fmtDQwiRXnGCKuL52UYODVv",
+            .url = "https://github.com/carlos-sweb/z-buffer/archive/refs/tags/v0.2.0.tar.gz",
+            .hash = "zbuffer-0.1.0-bUHCsJv7AAD2vfSCpkfMT-ZKYZXTBHdGChNXhnFmDhJt",
         },
     },
 }
