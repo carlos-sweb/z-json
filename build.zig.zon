@@ -13,8 +13,8 @@
     },
     .dependencies = .{
         .zvalue = .{
-            .url = "https://github.com/carlos-sweb/z-value/archive/refs/tags/v0.1.10.tar.gz",
-            .hash = "zvalue-0.1.0-DI9AtXHMAQCE7O0Z8ldWYy3ZA9TIXLUFjT_cWrlkZWNG",
+            .url = "https://github.com/carlos-sweb/z-value/archive/refs/tags/v0.1.11.tar.gz",
+            .hash = "zvalue-0.1.0-DI9AtXHMAQDxEgVRDujuBPqAtpc7uWh5CAwfLBOCBvcV",
         },
         .znumber = .{
             .url = "https://github.com/carlos-sweb/z-number/archive/refs/tags/v0.1.0.tar.gz",
