@@ -38,6 +38,19 @@ Best of 10 interleaved rounds on Intel Core i3-10100F (`x86_64_v3`, AVX2). Full 
 | `strings_clean` stringify | **9,941 MB/s** | 10,937 MB/s | 3,512 MB/s | 3,954 MB/s | 2,948 MB/s |
 | `small_api` stringify latency | **144 ns** | 133 ns | 285 ns | 448 ns | 425 ns |
 
+### Reproduce Locally
+
+Requires `zig` (0.17.0+), `gcc`, `g++`, `cargo`, `node`, and `git`:
+
+```sh
+git clone https://github.com/carlos-sweb/z-json.git
+cd z-json
+bash bench/compare/prepare.sh
+node bench/compare/run.mjs 10
+```
+
+`prepare.sh` generates the deterministic corpora, clones and builds `yyjson`, `simdjson`, `sonic-rs`, and `zjson_xbench` locally under `bench/compare/` (ignored by Git), and `run.mjs` runs 10 interleaved rounds with node-count checksum verification across every engine.
+
 ## Usage
 
 ### 1. Fast Flat-Arena `Document` (Recommended for Zig)

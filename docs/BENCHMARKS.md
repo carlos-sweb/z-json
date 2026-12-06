@@ -73,3 +73,16 @@ Reproducible cross-engine performance comparison of **`z-json` v0.2.0** (pure Zi
    - `zjson_doc` beats **`sonic-rs`** on **5 of 6** parse workloads and **5 of 6** stringify workloads (up to **2.8× faster**).
 2. **Massive wins for existing `JSValue` users too:**
    - Drop-in `zjson.stringify` jumped **7.5×–62.3×** (`canada_like`: `4.4 -> 274.1 MB/s`, `twitter_like`: `30.2 -> 490.8 MB/s`, `citm_like`: `16.3 -> 458.4 MB/s`) with zero API breakage.
+
+## Reproduce Locally
+
+Prerequisites: `zig` (0.17.0+), `gcc`, `g++`, `cargo`, `node`, and `git`.
+
+```sh
+git clone https://github.com/carlos-sweb/z-json.git
+cd z-json
+bash bench/compare/prepare.sh
+node bench/compare/run.mjs 10
+```
+
+Optionally pass an output JSON path as a second argument (`node bench/compare/run.mjs 10 bench/compare/raw/my_run.json`). Note: `prepare.sh` builds `zjson_xbench` with `-Dcpu=x86_64_v3`; on ARM64 or other architectures, replace `-Dcpu=x86_64_v3` with `-Dcpu=native`.
