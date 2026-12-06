@@ -1,0 +1,12 @@
+[package]
+name = "sonic_bench"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+sonic-rs = "0.5"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

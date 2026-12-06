@@ -5,10 +5,8 @@ pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
 
     const zvalue_dep = b.dependency("zvalue", .{ .target = target, .optimize = optimize });
-    const znumber_dep = b.dependency("znumber", .{ .target = target, .optimize = optimize });
     const zbuffer_dep = b.dependency("zbuffer", .{ .target = target, .optimize = optimize });
     const zvalue_module = zvalue_dep.module("zvalue");
-    const znumber_module = znumber_dep.module("znumber");
     const zbuffer_module = zbuffer_dep.module("zbuffer");
 
     const zjson_module = b.addModule("zjson", .{
@@ -17,7 +15,6 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     zjson_module.addImport("zvalue", zvalue_module);
-    zjson_module.addImport("znumber", znumber_module);
     zjson_module.addImport("zbuffer", zbuffer_module);
 
     const docs_library = b.addLibrary(.{
@@ -38,6 +35,7 @@ pub fn build(b: *std.Build) void {
         "tests/stringify_test.zig",
         "tests/parse_test.zig",
         "tests/roundtrip_test.zig",
+        "tests/hardening_tests.zig",
     };
 
     inline for (test_files) |test_file| {
@@ -57,7 +55,7 @@ pub fn build(b: *std.Build) void {
         test_step.dependOn(&run_unit_tests.step);
     }
 
-    // Also run the tests inlined in src/zjson.zig itself.
+    // Also run the tests inlined in src/zjson.zig and its submodules.
     const src_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/zjson.zig"),
@@ -66,10 +64,29 @@ pub fn build(b: *std.Build) void {
         }),
     });
     src_tests.root_module.addImport("zvalue", zvalue_module);
-    src_tests.root_module.addImport("znumber", znumber_module);
     src_tests.root_module.addImport("zbuffer", zbuffer_module);
     const run_src_tests = b.addRunArtifact(src_tests);
     test_step.dependOn(&run_src_tests.step);
+
+    // Cross-engine benchmark harness (bench/compare/zjson_bench.zig).
+    // Links libc ONLY on the benchmark binary so std.heap.c_allocator matches
+    // the glibc malloc used by yyjson, simdjson, and sonic-rs; zjson itself
+    // remains 100% pure Zig with zero libc dependency.
+    const xbench_mod = b.createModule(.{
+        .root_source_file = b.path("bench/compare/zjson_bench.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    xbench_mod.addImport("zjson", zjson_module);
+    xbench_mod.addImport("zvalue", zvalue_module);
+    const xbench_exe = b.addExecutable(.{
+        .name = "zjson_xbench",
+        .root_module = xbench_mod,
+    });
+    const install_xbench = b.addInstallArtifact(xbench_exe, .{});
+    const xbench_step = b.step("xbench", "Build the cross-engine JSON benchmark binary");
+    xbench_step.dependOn(&install_xbench.step);
 
     b.default_step = test_step;
 }
