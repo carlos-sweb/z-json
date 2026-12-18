@@ -1,6 +1,6 @@
 .{
     .name = .zjson,
-    .version = "0.3.0",
+    .version = "0.3.1",
     .minimum_zig_version = "0.17.0",
     .fingerprint = 0x3f03f52aefd1391d,
     .description = "High-performance SIMD JSON parser, flat-arena DOM, validator, and JSValue bridge in Zig",

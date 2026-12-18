@@ -101,9 +101,10 @@ pub const Host = struct {
     ctx: *anyopaque,
     vtable: *const JsonHostVTable,
 
-    pub fn gcAllocator(self: *const Host) Allocator {
+    pub fn gcAllocator(self: Host) Allocator {
+        active_vtable = self.vtable;
         return .{
-            .ptr = @ptrCast(@constCast(self)),
+            .ptr = self.ctx,
             .vtable = &host_alloc_vtable,
         };
     }
@@ -260,24 +261,26 @@ pub const Host = struct {
     }
 };
 
-fn hostAlloc(ptr: *anyopaque, len: usize, alignment: Alignment, _: usize) ?[*]u8 {
-    const h: *const Host = @ptrCast(@alignCast(ptr));
-    return h.vtable.alloc_raw(h.ctx, len, @backingInt(alignment));
+var active_vtable: ?*const JsonHostVTable = null;
+
+fn hostAlloc(ctx: *anyopaque, len: usize, alignment: Alignment, _: usize) ?[*]u8 {
+    const vt = active_vtable orelse return null;
+    return vt.alloc_raw(ctx, len, @backingInt(alignment));
 }
 
-fn hostResize(ptr: *anyopaque, buf: []u8, alignment: Alignment, new_len: usize, _: usize) bool {
-    const h: *const Host = @ptrCast(@alignCast(ptr));
-    return h.vtable.resize_raw(h.ctx, buf.ptr, buf.len, @backingInt(alignment), new_len);
+fn hostResize(ctx: *anyopaque, buf: []u8, alignment: Alignment, new_len: usize, _: usize) bool {
+    const vt = active_vtable orelse return false;
+    return vt.resize_raw(ctx, buf.ptr, buf.len, @backingInt(alignment), new_len);
 }
 
-fn hostRemap(ptr: *anyopaque, buf: []u8, alignment: Alignment, new_len: usize, _: usize) ?[*]u8 {
-    const h: *const Host = @ptrCast(@alignCast(ptr));
-    return h.vtable.remap_raw(h.ctx, buf.ptr, buf.len, @backingInt(alignment), new_len);
+fn hostRemap(ctx: *anyopaque, buf: []u8, alignment: Alignment, new_len: usize, _: usize) ?[*]u8 {
+    const vt = active_vtable orelse return null;
+    return vt.remap_raw(ctx, buf.ptr, buf.len, @backingInt(alignment), new_len);
 }
 
-fn hostFree(ptr: *anyopaque, buf: []u8, alignment: Alignment, _: usize) void {
-    const h: *const Host = @ptrCast(@alignCast(ptr));
-    h.vtable.free_raw(h.ctx, buf.ptr, buf.len, @backingInt(alignment));
+fn hostFree(ctx: *anyopaque, buf: []u8, alignment: Alignment, _: usize) void {
+    const vt = active_vtable orelse return;
+    vt.free_raw(ctx, buf.ptr, buf.len, @backingInt(alignment));
 }
 
 const host_alloc_vtable: Allocator.VTable = .{
