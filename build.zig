@@ -3,6 +3,10 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const Linkage = enum { static, dynamic, both };
+    const linkage = b.option(Linkage, "linkage", "Library linkage: static, dynamic, or both") orelse .static;
+    const is_windows = target.result.os.tag == .windows;
+    const strip_lib = optimize != .debug;
 
     const zvalue_dep = b.dependency("zvalue", .{ .target = target, .optimize = optimize });
     const zbuffer_dep = b.dependency("zbuffer", .{ .target = target, .optimize = optimize });
@@ -16,6 +20,53 @@ pub fn build(b: *std.Build) void {
     });
     zjson_module.addImport("zvalue", zvalue_module);
     zjson_module.addImport("zbuffer", zbuffer_module);
+
+    const lib_step = b.step("lib", "Build libzjson C-ABI library (static/dynamic)");
+    const build_static = linkage == .static or linkage == .both;
+    const build_dynamic = linkage == .dynamic or linkage == .both;
+
+    if (build_static) {
+        const mod = b.createModule(.{
+            .root_source_file = b.path("src/c_api.zig"),
+            .target = target,
+            .optimize = optimize,
+            .pic = true,
+            .strip = strip_lib,
+        });
+        mod.addImport("zvalue", zvalue_module);
+        mod.addImport("zbuffer", zbuffer_module);
+        const lib = b.addLibrary(.{
+            .name = if (is_windows and linkage == .both) "zjson_static" else "zjson",
+            .linkage = .static,
+            .root_module = mod,
+        });
+        lib.installHeader(b.path("include/zjson.h"), "zjson.h");
+        const inst = b.addInstallArtifact(lib, .{});
+        lib_step.dependOn(&inst.step);
+        b.getInstallStep().dependOn(&inst.step);
+    }
+
+    if (build_dynamic) {
+        const mod = b.createModule(.{
+            .root_source_file = b.path("src/c_api.zig"),
+            .target = target,
+            .optimize = optimize,
+            .pic = true,
+            .strip = strip_lib,
+            .link_libc = true,
+        });
+        mod.addImport("zvalue", zvalue_module);
+        mod.addImport("zbuffer", zbuffer_module);
+        const lib = b.addLibrary(.{
+            .name = "zjson",
+            .linkage = .dynamic,
+            .root_module = mod,
+        });
+        lib.installHeader(b.path("include/zjson.h"), "zjson.h");
+        const inst = b.addInstallArtifact(lib, .{});
+        lib_step.dependOn(&inst.step);
+        b.getInstallStep().dependOn(&inst.step);
+    }
 
     const docs_library = b.addLibrary(.{
         .name = "zjson",

@@ -21,6 +21,8 @@ pub const number_parse = @import("number_parse.zig");
 pub const number_fmt = @import("number_fmt.zig");
 pub const document = @import("document.zig");
 pub const jsvalue_bridge = @import("jsvalue_bridge.zig");
+pub const host_abi = @import("json_host_abi.zig");
+pub const builtins = @import("json_builtins.zig");
 
 pub const JSONError = document.JSONError;
 pub const ParseOptions = document.ParseOptions;
