@@ -9,76 +9,67 @@
 extern "C" {
 #endif
 
+typedef struct ZJsonDocument ZJsonDocument;
+
 typedef struct {
-    const uint8_t *ptr;
+    const char *ptr;
     size_t len;
-} ZJsonSlice;
+} zjson_str_t;
 
-struct ZJsonHostVTable;
+typedef enum {
+    ZJSON_TAG_NULL       = 0,
+    ZJSON_TAG_BOOL_FALSE = 1,
+    ZJSON_TAG_BOOL_TRUE  = 2,
+    ZJSON_TAG_INT        = 3,
+    ZJSON_TAG_UINT       = 4,
+    ZJSON_TAG_FLOAT      = 5,
+    ZJSON_TAG_STRING     = 6,
+    ZJSON_TAG_ARRAY      = 7,
+    ZJSON_TAG_OBJECT     = 8
+} zjson_tag_t;
 
-typedef int (*ZJsonMethodFn)(
-    void *ctx,
-    const struct ZJsonHostVTable *vtable,
-    uint64_t this_bits,
-    const uint64_t *args_ptr,
-    size_t args_len,
-    uint64_t *out_bits
-);
+#define ZJSON_INVALID_INDEX ((size_t)-1)
 
-typedef struct ZJsonHostVTable {
-    uint8_t *(*alloc_raw)(void *ctx, size_t len, uint8_t align_log2);
-    bool (*resize_raw)(void *ctx, uint8_t *ptr, size_t len, uint8_t align_log2, size_t new_len);
-    uint8_t *(*remap_raw)(void *ctx, uint8_t *ptr, size_t len, uint8_t align_log2, size_t new_len);
-    void (*free_raw)(void *ctx, uint8_t *ptr, size_t len, uint8_t align_log2);
+uint32_t zjson_abi_version(void);
+const char *zjson_version(void);
 
-    int (*install_json_namespace)(
-        void *ctx,
-        ZJsonMethodFn stringify_cb,
-        ZJsonMethodFn parse_cb,
-        ZJsonMethodFn raw_json_cb,
-        ZJsonMethodFn is_raw_json_cb
-    );
+/* Zero-heap RFC 8259 syntax validation (returns 0 on valid, non-zero on error). */
+int zjson_validate(const char *input, size_t input_len, bool strict_utf8);
 
-    int (*get_property)(void *ctx, uint64_t obj_bits, const uint8_t *key_ptr, size_t key_len, uint64_t *out_bits);
-    int (*call_value)(
-        void *ctx,
-        uint64_t fn_bits,
-        uint64_t this_bits,
-        const uint64_t *args_ptr,
-        size_t args_len,
-        const uint8_t *name_ptr,
-        size_t name_len,
-        uint64_t *out_bits
-    );
-    int (*create_data_property)(void *ctx, uint64_t obj_bits, const uint8_t *key_ptr, size_t key_len, uint64_t val_bits, bool *out_ok);
-    int (*delete_property)(void *ctx, uint64_t obj_bits, const uint8_t *key_ptr, size_t key_len);
+/* Single-allocation flat-arena parser (returns NULL on syntax/OOM error). */
+ZJsonDocument *zjson_parse(const char *input, size_t input_len);
+ZJsonDocument *zjson_parse_opts(const char *input, size_t input_len,
+                                uint32_t max_depth, bool strict_utf8);
+void zjson_free(ZJsonDocument *doc);
 
-    int (*own_enumerable_keys)(void *ctx, uint64_t obj_bits, ZJsonSlice **out_ptr, size_t *out_len);
-    void (*free_keys)(void *ctx, ZJsonSlice *ptr, size_t len);
+/* Serialization (indent_spaces == 0: compact SIMD fast-path; > 0: pretty-print). */
+zjson_str_t zjson_stringify(const ZJsonDocument *doc, size_t indent_spaces);
+void zjson_string_free(zjson_str_t s);
 
-    int (*to_length)(void *ctx, uint64_t val_bits, size_t *out_len);
-    int (*to_number_strict)(void *ctx, uint64_t val_bits, double *out_num);
-    int (*to_display_string_js)(void *ctx, uint64_t val_bits, uint8_t **out_ptr, size_t *out_len);
-    int (*number_to_string)(void *ctx, uint64_t val_bits, uint8_t **out_ptr, size_t *out_len);
-    void (*free_bytes)(void *ctx, uint8_t *ptr, size_t len);
+/* O(1) flat-arena tape inspection. */
+size_t zjson_doc_root(const ZJsonDocument *doc);
+size_t zjson_doc_node_count(const ZJsonDocument *doc);
 
-    int (*gc_new_string)(void *ctx, const uint8_t *ptr, size_t len, uint64_t *out_bits);
-    int (*ordinary_object)(void *ctx, uint64_t *out_bits);
-    int (*gc_new_raw_json_object)(void *ctx, const uint8_t *ptr, size_t len, uint64_t *out_bits);
-    bool (*is_raw_json_object)(void *ctx, uint64_t val_bits);
-    bool (*get_primitive_wrapper)(void *ctx, uint64_t val_bits, uint64_t *out_boxed_bits);
-    int (*gc_adopt_tree)(void *ctx, uint64_t val_bits);
+zjson_tag_t zjson_node_tag(const ZJsonDocument *doc, size_t idx);
+bool zjson_node_bool(const ZJsonDocument *doc, size_t idx);
+int64_t zjson_node_i64(const ZJsonDocument *doc, size_t idx);
+uint64_t zjson_node_u64(const ZJsonDocument *doc, size_t idx);
+double zjson_node_f64(const ZJsonDocument *doc, size_t idx);
+zjson_str_t zjson_node_str(const ZJsonDocument *doc, size_t idx);
+size_t zjson_node_len(const ZJsonDocument *doc, size_t idx);
 
-    bool (*is_object_like)(uint64_t val_bits);
-    bool (*is_callable)(uint64_t val_bits);
-    size_t (*heap_box_address)(uint64_t val_bits);
+/* O(1) array iteration and indexed access. */
+size_t zjson_array_first(const ZJsonDocument *doc, size_t arr_idx);
+size_t zjson_array_next(const ZJsonDocument *doc, size_t arr_idx, size_t elem_idx);
+size_t zjson_array_at(const ZJsonDocument *doc, size_t arr_idx, size_t index);
 
-    int (*throw_error)(void *ctx, uint8_t kind, const uint8_t *msg_ptr, size_t msg_len);
-} ZJsonHostVTable;
-
-int zrun_json_install(void *ctx, const ZJsonHostVTable *vtable);
-int zrun_json_parse_module(void *ctx, const ZJsonHostVTable *vtable, const uint8_t *src_ptr, size_t src_len, uint64_t *out_bits);
-int zjson_validate(const uint8_t *src_ptr, size_t src_len);
+/* O(1) object iteration and key lookup. */
+size_t zjson_object_first(const ZJsonDocument *doc, size_t obj_idx);
+size_t zjson_object_next(const ZJsonDocument *doc, size_t obj_idx, size_t key_idx);
+zjson_str_t zjson_object_key(const ZJsonDocument *doc, size_t key_idx);
+size_t zjson_object_val(const ZJsonDocument *doc, size_t key_idx);
+size_t zjson_object_get(const ZJsonDocument *doc, size_t obj_idx,
+                        const char *key, size_t key_len);
 
 #ifdef __cplusplus
 }

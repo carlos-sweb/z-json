@@ -1,9 +1,9 @@
 .{
     .name = .zjson,
-    .version = "0.3.1",
+    .version = "1.0.0",
     .minimum_zig_version = "0.17.0",
     .fingerprint = 0x3f03f52aefd1391d,
-    .description = "High-performance SIMD JSON parser, flat-arena DOM, validator, and JSValue bridge in Zig",
+    .description = "High-performance 100% pure-Zig RFC 8259 SIMD JSON parser, flat-arena DOM, validator, and C-ABI library",
     .paths = .{
         "build.zig",
         "build.zig.zon",
@@ -13,14 +13,5 @@
         "docs/",
         "README.md",
     },
-    .dependencies = .{
-        .zvalue = .{
-            .url = "https://github.com/carlos-sweb/z-value/archive/refs/tags/v0.1.16.tar.gz",
-            .hash = "zvalue-0.1.0-DI9AtXHMAQDJim72dFVJfYr4S9ZLV53DzU-7JE2RXFJo",
-        },
-        .zbuffer = .{
-            .url = "https://github.com/carlos-sweb/z-buffer/archive/refs/tags/v0.2.0.tar.gz",
-            .hash = "zbuffer-0.1.0-bUHCsJv7AAD2vfSCpkfMT-ZKYZXTBHdGChNXhnFmDhJt",
-        },
-    },
+    .dependencies = .{},
 }

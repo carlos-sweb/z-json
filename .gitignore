@@ -23,3 +23,5 @@ bench/compare/corpus/
 bench/compare/raw/
 bench/compare/rust_sonic/target/
 bench/compare/rust_sonic/Cargo.lock
+
+dist/

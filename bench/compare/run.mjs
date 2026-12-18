@@ -22,16 +22,15 @@ const CASE_IDS = [
   'small_api',
 ];
 
-const ENGINES = [
-  { id: 'zjson_doc',         label: 'zjson_doc', cmd: path.join(binDir, 'zjson_xbench'),   args: [corpusDir, '--mode', 'doc'] },
-  { id: 'zjson_gpa',         label: 'zjs_gpa',   cmd: path.join(binDir, 'zjson_xbench'),   args: [corpusDir, '--mode', 'gpa'] },
-  { id: 'zjson_arena',       label: 'zjs_arn',   cmd: path.join(binDir, 'zjson_xbench'),   args: [corpusDir, '--mode', 'arena'] },
+const ALL_ENGINES = [
+  { id: 'zjson',             label: 'zjson',     cmd: path.join(binDir, 'zjson_xbench'),   args: [corpusDir] },
   { id: 'yyjson',            label: 'yyjson',    cmd: path.join(binDir, 'yyjson_bench'),   args: [corpusDir] },
+  { id: 'sonic_rs',          label: 'sonic_rs',  cmd: path.join(binDir, 'sonic_bench'),    args: [corpusDir] },
   { id: 'simdjson_dom',      label: 'simd_dom',  cmd: path.join(binDir, 'simdjson_bench'), args: [corpusDir, '--mode', 'dom'] },
   { id: 'simdjson_ondemand', label: 'simd_od',   cmd: path.join(binDir, 'simdjson_bench'), args: [corpusDir, '--mode', 'ondemand'] },
-  { id: 'sonic_rs',          label: 'sonic_rs',  cmd: path.join(binDir, 'sonic_bench'),    args: [corpusDir] },
   { id: 'v8',                label: 'v8',        cmd: process.execPath,                    args: [path.join(cmpDir, 'v8_bench.mjs'), corpusDir] },
 ];
+const ENGINES = ALL_ENGINES.filter((e) => e.id === 'v8' || fs.existsSync(e.cmd));
 
 const manifest = JSON.parse(fs.readFileSync(path.join(corpusDir, 'manifest.json'), 'utf8'));
 const versions = {};

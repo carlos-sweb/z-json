@@ -127,6 +127,16 @@ pub inline fn parsePadded(ptr: [*]const u8, start: usize) NumberError!ParseResul
                 const signed: i64 = @bitCast(@as(u64, 0) -% sig);
                 return .{ .val = .{ .int = signed }, .end = p };
             }
+        } else if (!neg and exp10 == 1) {
+            // Exact 20-digit unsigned integer up to UINT64_MAX (18446744073709551615).
+            const last_d: u64 = ptr[p - 1] - '0';
+            const mul_res = @mulWithOverflow(sig, 10);
+            if (mul_res[1] == 0) {
+                const add_res = @addWithOverflow(mul_res[0], last_d);
+                if (add_res[1] == 0) {
+                    return .{ .val = .{ .uint = add_res[0] }, .end = p };
+                }
+            }
         }
         return parseFloatFallback(ptr, start, p);
     }

@@ -26,13 +26,8 @@ pub const JSONError = error{
     InvalidNumber,
     InvalidString,
     TrailingData,
-    /// Input or value nesting exceeded `ParseOptions.max_depth`.
+    /// Input nesting exceeded `ParseOptions.max_depth`.
     DepthExceeded,
-    /// Top-level `undefined`, `symbol`, `function`, `temporal`, or any `BigInt`
-    /// cannot be represented as JSON text.
-    Unserializable,
-    /// A cycle in a `JSValue` graph (array/object reachable from itself).
-    CircularStructure,
     OutOfMemory,
 };
 
@@ -40,11 +35,11 @@ pub const JSONError = error{
 pub const ParseOptions = struct {
     /// Maximum allowed container nesting depth (`[` / `{`).
     max_depth: u32 = DEFAULT_MAX_DEPTH,
-    /// When `true`, enforces strict RFC 3629 UTF-8 on all string content
-    /// (rejecting invalid UTF-8 byte sequences and lone `\uD800..\uDFFF`
-    /// surrogates). When `false` (default), preserves lone surrogates as
-    /// WTF-8 for compatibility with `z-string` and `JSValue`.
-    strict_utf8: bool = false,
+    /// When `true` (default, RFC 8259 §8.1), enforces strict RFC 3629 UTF-8 on
+    /// all string content (rejecting invalid UTF-8 byte sequences and lone
+    /// `\uD800..\uDFFF` surrogates). When `false`, preserves lone surrogates
+    /// as WTF-8 for runtimes that need ECMAScript/UTF-16 compatibility.
+    strict_utf8: bool = true,
 };
 
 /// Tag identifying the kind of value stored in a `Node`.
@@ -588,11 +583,123 @@ pub const Document = struct {
         return .{ .doc = self, .idx = 0 };
     }
 
-    /// Materialize this immutable `Document` into a mutable `z-value` `JSValue`
-    /// tree (with arrays and objects pre-sized to exact counts).
-    /// Caller owns the returned tree and must release it with `.deinit()`.
-    pub fn toJSValue(self: *const Document, allocator: Allocator) JSONError!@import("zvalue").JSValue {
-        return @import("jsvalue_bridge.zig").documentToJSValue(self, allocator);
+    /// Total number of raw flat-arena nodes (including object key nodes).
+    pub inline fn nodeCount(self: *const Document) usize {
+        return self.nodes.len;
+    }
+
+    /// Return a `Value` handle for a raw tape index, or `null` if out of bounds.
+    pub inline fn nodeAt(self: *const Document, idx: usize) ?Value {
+        if (idx >= self.nodes.len) return null;
+        return .{ .doc = self, .idx = idx };
+    }
+
+    /// Serialize this document with human-readable indentation (`indent_spaces`
+    /// spaces per nesting level, clamped to 16). When `indent_spaces == 0`,
+    /// delegates directly to the SIMD compact `stringify` fast-path.
+    /// Caller owns the returned slice and must free it with `allocator.free()`.
+    pub fn stringifyPretty(self: *const Document, allocator: Allocator, indent_spaces: usize) JSONError![]u8 {
+        if (indent_spaces == 0) return self.stringify(allocator);
+        const step: usize = @min(indent_spaces, 16);
+
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
+        out.ensureTotalCapacity(allocator, @max(self.input_len + 128, 256)) catch return error.OutOfMemory;
+
+        const Frame = struct {
+            remaining: usize,
+            is_object: bool,
+            need_comma: bool,
+        };
+        var stack: std.ArrayList(Frame) = .empty;
+        defer stack.deinit(allocator);
+
+        var node_idx: usize = 0;
+        const nodes = self.nodes;
+
+        while (true) {
+            if (stack.items.len > 0) {
+                const top = &stack.items[stack.items.len - 1];
+                if (top.remaining == 0) {
+                    const is_obj = top.is_object;
+                    _ = stack.pop();
+                    out.append(allocator, '\n') catch return error.OutOfMemory;
+                    try appendIndent(allocator, &out, stack.items.len * step);
+                    out.append(allocator, if (is_obj) '}' else ']') catch return error.OutOfMemory;
+                    if (stack.items.len == 0) break;
+                    continue;
+                }
+                if (top.need_comma) {
+                    out.append(allocator, ',') catch return error.OutOfMemory;
+                }
+                top.need_comma = true;
+                top.remaining -= 1;
+                out.append(allocator, '\n') catch return error.OutOfMemory;
+                try appendIndent(allocator, &out, stack.items.len * step);
+
+                if (top.is_object) {
+                    const key_node = nodes[node_idx];
+                    node_idx += 1;
+                    const key_slice = self.text_ptr[@intCast(key_node.payload.u)..][0..key_node.countOrLen()];
+                    try appendQuotedString(allocator, &out, key_slice, key_node.isCleanAscii());
+                    out.appendSlice(allocator, ": ") catch return error.OutOfMemory;
+                }
+            }
+
+            const n = nodes[node_idx];
+            node_idx += 1;
+            switch (n.tag()) {
+                .null_val => out.appendSlice(allocator, "null") catch return error.OutOfMemory,
+                .bool_true => out.appendSlice(allocator, "true") catch return error.OutOfMemory,
+                .bool_false => out.appendSlice(allocator, "false") catch return error.OutOfMemory,
+                .int => {
+                    var tmp: [32]u8 = undefined;
+                    const end_ptr = number_fmt.writeI64(&tmp, n.payload.i);
+                    const len = @intFromPtr(end_ptr) - @intFromPtr(&tmp);
+                    out.appendSlice(allocator, tmp[0..len]) catch return error.OutOfMemory;
+                },
+                .uint => {
+                    var tmp: [32]u8 = undefined;
+                    const end_ptr = number_fmt.writeU64(&tmp, n.payload.u);
+                    const len = @intFromPtr(end_ptr) - @intFromPtr(&tmp);
+                    out.appendSlice(allocator, tmp[0..len]) catch return error.OutOfMemory;
+                },
+                .float => {
+                    var tmp: [48]u8 = undefined;
+                    const end_ptr = number_fmt.writeF64(&tmp, n.payload.f);
+                    const len = @intFromPtr(end_ptr) - @intFromPtr(&tmp);
+                    out.appendSlice(allocator, tmp[0..len]) catch return error.OutOfMemory;
+                },
+                .string => {
+                    const s = self.text_ptr[@intCast(n.payload.u)..][0..n.countOrLen()];
+                    try appendQuotedString(allocator, &out, s, n.isCleanAscii());
+                },
+                .array => {
+                    const count = n.countOrLen();
+                    if (count == 0) {
+                        out.appendSlice(allocator, "[]") catch return error.OutOfMemory;
+                    } else {
+                        out.append(allocator, '[') catch return error.OutOfMemory;
+                        stack.append(allocator, .{ .remaining = count, .is_object = false, .need_comma = false }) catch return error.OutOfMemory;
+                        continue;
+                    }
+                },
+                .object => {
+                    const count = n.countOrLen();
+                    if (count == 0) {
+                        out.appendSlice(allocator, "{}") catch return error.OutOfMemory;
+                    } else {
+                        out.append(allocator, '{') catch return error.OutOfMemory;
+                        stack.append(allocator, .{ .remaining = count, .is_object = true, .need_comma = false }) catch return error.OutOfMemory;
+                        continue;
+                    }
+                },
+            }
+
+            if (stack.items.len == 0) break;
+        }
+
+        return out.toOwnedSlice(allocator) catch return error.OutOfMemory;
     }
 
     /// Serialize this document back to compact JSON text.
@@ -1141,12 +1248,54 @@ pub const ObjectIterator = struct {
     }
 };
 
-inline fn nextSiblingIdx(nodes: []const Node, idx: usize) usize {
+pub inline fn nextSiblingIdx(nodes: []const Node, idx: usize) usize {
     const n = nodes[idx];
     return switch (n.tag()) {
         .array, .object => idx + @as(usize, @intCast(n.payload.u)),
         else => idx + 1,
     };
+}
+
+fn appendIndent(allocator: Allocator, out: *std.ArrayList(u8), count: usize) JSONError!void {
+    const spaces = "                ";
+    var rem = count;
+    while (rem > 0) {
+        const chunk = @min(rem, spaces.len);
+        out.appendSlice(allocator, spaces[0..chunk]) catch return error.OutOfMemory;
+        rem -= chunk;
+    }
+}
+
+fn appendQuotedString(allocator: Allocator, out: *std.ArrayList(u8), s: []const u8, clean_ascii: bool) JSONError!void {
+    out.append(allocator, '"') catch return error.OutOfMemory;
+    if (clean_ascii) {
+        out.appendSlice(allocator, s) catch return error.OutOfMemory;
+    } else {
+        for (s) |b| {
+            switch (b) {
+                '"' => out.appendSlice(allocator, "\\\"") catch return error.OutOfMemory,
+                '\\' => out.appendSlice(allocator, "\\\\") catch return error.OutOfMemory,
+                0x08 => out.appendSlice(allocator, "\\b") catch return error.OutOfMemory,
+                0x0C => out.appendSlice(allocator, "\\f") catch return error.OutOfMemory,
+                '\n' => out.appendSlice(allocator, "\\n") catch return error.OutOfMemory,
+                '\r' => out.appendSlice(allocator, "\\r") catch return error.OutOfMemory,
+                '\t' => out.appendSlice(allocator, "\\t") catch return error.OutOfMemory,
+                0x00...0x07, 0x0B, 0x0E...0x1F => {
+                    var esc: [6]u8 = undefined;
+                    const hex = "0123456789abcdef";
+                    esc[0] = '\\';
+                    esc[1] = 'u';
+                    esc[2] = '0';
+                    esc[3] = '0';
+                    esc[4] = hex[b >> 4];
+                    esc[5] = hex[b & 0x0F];
+                    out.appendSlice(allocator, &esc) catch return error.OutOfMemory;
+                },
+                else => out.append(allocator, b) catch return error.OutOfMemory,
+            }
+        }
+    }
+    out.append(allocator, '"') catch return error.OutOfMemory;
 }
 
 /// Validate JSON syntax with zero heap allocations (for depth <= 1024).
