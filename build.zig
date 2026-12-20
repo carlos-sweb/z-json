@@ -55,7 +55,9 @@ pub fn build(b: *std.Build) void {
             .linkage = .dynamic,
             .root_module = mod,
         });
-        lib.installHeader(b.path("include/zjson.h"), "zjson.h");
+        if (!build_static) {
+            lib.installHeader(b.path("include/zjson.h"), "zjson.h");
+        }
         const inst = b.addInstallArtifact(lib, .{});
         lib_step.dependOn(&inst.step);
         b.getInstallStep().dependOn(&inst.step);
@@ -128,7 +130,7 @@ pub fn build(b: *std.Build) void {
     });
     c_mod.addCSourceFile(.{
         .file = b.path("tests/c_abi_test.c"),
-        .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Werror" },
+        .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror" },
     });
     c_mod.addIncludePath(b.path("include"));
     const c_exe = b.addExecutable(.{
@@ -158,6 +160,58 @@ pub fn build(b: *std.Build) void {
     const install_xbench = b.addInstallArtifact(xbench_exe, .{});
     const xbench_step = b.step("xbench", "Build the cross-engine JSON benchmark binary");
     xbench_step.dependOn(&install_xbench.step);
+
+    // ── Examples (`zig build examples` / `zig build run-examples`) ─────────────
+    const examples_step = b.step("examples", "Build all 10 Zig + C11 usage examples");
+    const run_examples_step = b.step("run-examples", "Build and run all 10 Zig + C11 usage examples");
+
+    const zig_examples = [_]struct { name: []const u8, path: []const u8 }{
+        .{ .name = "ex01_parse_api_response", .path = "examples/01_parse_api_response.zig" },
+        .{ .name = "ex02_validate_webhook", .path = "examples/02_validate_webhook.zig" },
+        .{ .name = "ex03_config_loader", .path = "examples/03_config_loader.zig" },
+        .{ .name = "ex04_ndjson_log_processor", .path = "examples/04_ndjson_log_processor.zig" },
+        .{ .name = "ex05_pretty_print_and_minify", .path = "examples/05_pretty_print_and_minify.zig" },
+        .{ .name = "ex06_buffer_reuse_batch", .path = "examples/06_buffer_reuse_batch.zig" },
+        .{ .name = "ex07_object_and_array_iteration", .path = "examples/07_object_and_array_iteration.zig" },
+        .{ .name = "ex08_large_integers_and_floats", .path = "examples/08_large_integers_and_floats.zig" },
+        .{ .name = "ex09_deep_nesting_and_wtf8", .path = "examples/09_deep_nesting_and_wtf8.zig" },
+    };
+
+    inline for (zig_examples) |ex| {
+        const ex_mod = b.createModule(.{
+            .root_source_file = b.path(ex.path),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{.{ .name = "zjson", .module = zjson_module }},
+        });
+        const ex_exe = b.addExecutable(.{
+            .name = ex.name,
+            .root_module = ex_mod,
+        });
+        const inst = b.addInstallArtifact(ex_exe, .{});
+        examples_step.dependOn(&inst.step);
+        const run = b.addRunArtifact(ex_exe);
+        run_examples_step.dependOn(&run.step);
+    }
+
+    const c_ex_mod = b.createModule(.{
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    c_ex_mod.addCSourceFile(.{
+        .file = b.path("examples/10_c_abi_consumer.c"),
+        .flags = &.{ "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror" },
+    });
+    c_ex_mod.addIncludePath(b.path("include"));
+    const c_ex_exe = b.addExecutable(.{
+        .name = "ex10_c_abi_consumer",
+        .root_module = c_ex_mod,
+    });
+    c_ex_exe.root_module.linkLibrary(c_static);
+    const inst_c_ex = b.addInstallArtifact(c_ex_exe, .{});
+    examples_step.dependOn(&inst_c_ex.step);
+    run_examples_step.dependOn(&b.addRunArtifact(c_ex_exe).step);
 
     b.default_step = test_step;
 }

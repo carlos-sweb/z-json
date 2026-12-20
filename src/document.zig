@@ -594,6 +594,15 @@ pub const Document = struct {
         return .{ .doc = self, .idx = idx };
     }
 
+    /// Stream compact JSON directly to a `std.Io.Writer` (for `"{f}"` formatting)
+    /// without allocating the full serialized string.
+    ///
+    /// Returns `error.WriteFailed` safely if container nesting exceeds `DEFAULT_MAX_DEPTH` (1024).
+    pub fn format(self: *const Document, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        if (self.nodes.len == 0) return;
+        return self.root().format(w);
+    }
+
     /// Serialize this document with human-readable indentation (`indent_spaces`
     /// spaces per nesting level, clamped to 16). When `indent_spaces == 0`,
     /// delegates directly to the SIMD compact `stringify` fast-path.
@@ -789,13 +798,13 @@ pub const Document = struct {
                 const slen = root_node.countOrLen();
                 const s = text_ptr[@intCast(root_node.payload.u)..][0..slen];
                 if (root_node.isCleanAscii()) {
-                    const need = slen + 4;
+                    const need = try checkedNeed(slen, 1, 4);
                     if (@intFromPtr(end) - @intFromPtr(dst) < need) {
                         try growPtr(allocator, buf, &dst, &end, need);
                     }
                     dst = simd.writeCleanStringRaw(dst, s);
                 } else {
-                    const need = slen * 6 + 38;
+                    const need = try checkedNeed(slen, 6, 38);
                     if (@intFromPtr(end) - @intFromPtr(dst) < need) {
                         try growPtr(allocator, buf, &dst, &end, need);
                     }
@@ -842,13 +851,13 @@ pub const Document = struct {
                             const slen = node.countOrLen();
                             const s = text_ptr[@intCast(node.payload.u)..][0..slen];
                             if (node.isCleanAscii()) {
-                                const need = slen + 4;
+                                const need = try checkedNeed(slen, 1, 4);
                                 if (@intFromPtr(end) - @intFromPtr(dst) < need) {
                                     try growPtr(allocator, buf, &dst, &end, need);
                                 }
                                 dst = simd.writeCleanStringRaw(dst, s);
                             } else {
-                                const need = slen * 6 + 38;
+                                const need = try checkedNeed(slen, 6, 38);
                                 if (@intFromPtr(end) - @intFromPtr(dst) < need) {
                                     try growPtr(allocator, buf, &dst, &end, need);
                                 }
@@ -960,13 +969,13 @@ pub const Document = struct {
                     const klen = knode.countOrLen();
                     const ks = text_ptr[@intCast(knode.payload.u)..][0..klen];
                     if (knode.isCleanAscii()) {
-                        const need = klen + 56;
+                        const need = try checkedNeed(klen, 1, 56);
                         if (@intFromPtr(end) - @intFromPtr(dst) < need) {
                             try growPtr(allocator, buf, &dst, &end, need);
                         }
                         dst = simd.writeCleanStringRaw(dst, ks);
                     } else {
-                        const need = klen * 6 + 88;
+                        const need = try checkedNeed(klen, 6, 88);
                         if (@intFromPtr(end) - @intFromPtr(dst) < need) {
                             try growPtr(allocator, buf, &dst, &end, need);
                         }
@@ -983,13 +992,13 @@ pub const Document = struct {
                             const slen = vnode.countOrLen();
                             const s = text_ptr[@intCast(vnode.payload.u)..][0..slen];
                             if (vnode.isCleanAscii()) {
-                                const need = slen + 4;
+                                const need = try checkedNeed(slen, 1, 4);
                                 if (@intFromPtr(end) - @intFromPtr(dst) < need) {
                                     try growPtr(allocator, buf, &dst, &end, need);
                                 }
                                 dst = simd.writeCleanStringRaw(dst, s);
                             } else {
-                                const need = slen * 6 + 38;
+                                const need = try checkedNeed(slen, 6, 38);
                                 if (@intFromPtr(end) - @intFromPtr(dst) < need) {
                                     try growPtr(allocator, buf, &dst, &end, need);
                                 }
@@ -1208,6 +1217,102 @@ pub const Value = struct {
         }
         return total - obj_keys;
     }
+
+    /// Stream compact JSON for this value subtree directly to a `std.Io.Writer`
+    /// (for `"{f}"` formatting) without allocating the full serialized string.
+    ///
+    /// Uses a fixed stack of `DEFAULT_MAX_DEPTH` (1024) nesting levels and returns
+    /// `error.WriteFailed` safely if nesting exceeds 1024.
+    pub fn format(self: Value, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        const Frame = struct {
+            remaining: usize,
+            is_object: bool,
+            need_comma: bool,
+        };
+        var stack: [DEFAULT_MAX_DEPTH]Frame = undefined;
+        var depth: usize = 0;
+
+        const nodes = self.doc.nodes;
+        const text_ptr = self.doc.text_ptr;
+        var node_idx: usize = self.idx;
+
+        while (true) {
+            if (depth > 0) {
+                const top = &stack[depth - 1];
+                if (top.remaining == 0) {
+                    const is_obj = top.is_object;
+                    depth -= 1;
+                    try w.writeByte(if (is_obj) '}' else ']');
+                    if (depth == 0) break;
+                    continue;
+                }
+                if (top.need_comma) try w.writeByte(',');
+                top.need_comma = true;
+                top.remaining -= 1;
+
+                if (top.is_object) {
+                    const knode = nodes[node_idx];
+                    node_idx += 1;
+                    const ks = text_ptr[@intCast(knode.payload.u)..][0..knode.countOrLen()];
+                    try writeQuotedStringWriter(w, ks, knode.isCleanAscii());
+                    try w.writeByte(':');
+                }
+            }
+
+            const n = nodes[node_idx];
+            node_idx += 1;
+            switch (n.tag()) {
+                .null_val => try w.writeAll("null"),
+                .bool_true => try w.writeAll("true"),
+                .bool_false => try w.writeAll("false"),
+                .int => {
+                    var tmp: [32]u8 = undefined;
+                    const end_ptr = number_fmt.writeI64(&tmp, n.payload.i);
+                    try w.writeAll(tmp[0 .. @intFromPtr(end_ptr) - @intFromPtr(&tmp)]);
+                },
+                .uint => {
+                    var tmp: [32]u8 = undefined;
+                    const end_ptr = number_fmt.writeU64(&tmp, n.payload.u);
+                    try w.writeAll(tmp[0 .. @intFromPtr(end_ptr) - @intFromPtr(&tmp)]);
+                },
+                .float => {
+                    var tmp: [48]u8 = undefined;
+                    const end_ptr = number_fmt.writeF64(&tmp, n.payload.f);
+                    try w.writeAll(tmp[0 .. @intFromPtr(end_ptr) - @intFromPtr(&tmp)]);
+                },
+                .string => {
+                    const s = text_ptr[@intCast(n.payload.u)..][0..n.countOrLen()];
+                    try writeQuotedStringWriter(w, s, n.isCleanAscii());
+                },
+                .array => {
+                    const count = n.countOrLen();
+                    if (count == 0) {
+                        try w.writeAll("[]");
+                    } else {
+                        if (depth >= stack.len) return error.WriteFailed;
+                        try w.writeByte('[');
+                        stack[depth] = .{ .remaining = count, .is_object = false, .need_comma = false };
+                        depth += 1;
+                        continue;
+                    }
+                },
+                .object => {
+                    const count = n.countOrLen();
+                    if (count == 0) {
+                        try w.writeAll("{}");
+                    } else {
+                        if (depth >= stack.len) return error.WriteFailed;
+                        try w.writeByte('{');
+                        stack[depth] = .{ .remaining = count, .is_object = true, .need_comma = false };
+                        depth += 1;
+                        continue;
+                    }
+                },
+            }
+
+            if (depth == 0) break;
+        }
+    }
 };
 
 pub const ArrayIterator = struct {
@@ -1266,55 +1371,135 @@ fn appendIndent(allocator: Allocator, out: *std.ArrayList(u8), count: usize) JSO
     }
 }
 
-fn appendQuotedString(allocator: Allocator, out: *std.ArrayList(u8), s: []const u8, clean_ascii: bool) JSONError!void {
-    out.append(allocator, '"') catch return error.OutOfMemory;
+fn writeQuotedStringWriter(w: *std.Io.Writer, s: []const u8, clean_ascii: bool) std.Io.Writer.Error!void {
+    try w.writeByte('"');
     if (clean_ascii) {
-        out.appendSlice(allocator, s) catch return error.OutOfMemory;
+        try w.writeAll(s);
     } else {
-        for (s) |b| {
-            switch (b) {
-                '"' => out.appendSlice(allocator, "\\\"") catch return error.OutOfMemory,
-                '\\' => out.appendSlice(allocator, "\\\\") catch return error.OutOfMemory,
-                0x08 => out.appendSlice(allocator, "\\b") catch return error.OutOfMemory,
-                0x0C => out.appendSlice(allocator, "\\f") catch return error.OutOfMemory,
-                '\n' => out.appendSlice(allocator, "\\n") catch return error.OutOfMemory,
-                '\r' => out.appendSlice(allocator, "\\r") catch return error.OutOfMemory,
-                '\t' => out.appendSlice(allocator, "\\t") catch return error.OutOfMemory,
-                0x00...0x07, 0x0B, 0x0E...0x1F => {
-                    var esc: [6]u8 = undefined;
-                    const hex = "0123456789abcdef";
-                    esc[0] = '\\';
-                    esc[1] = 'u';
-                    esc[2] = '0';
-                    esc[3] = '0';
-                    esc[4] = hex[b >> 4];
-                    esc[5] = hex[b & 0x0F];
-                    out.appendSlice(allocator, &esc) catch return error.OutOfMemory;
-                },
-                else => out.append(allocator, b) catch return error.OutOfMemory,
+        const hex = "0123456789abcdef";
+        var run_start: usize = 0;
+        var i: usize = 0;
+        while (i < s.len) {
+            const b = s[i];
+            if (b == '"' or b == '\\' or b < 0x20 or b == 0xED) {
+                if (i > run_start) try w.writeAll(s[run_start..i]);
+                switch (b) {
+                    '"' => {
+                        try w.writeAll("\\\"");
+                        i += 1;
+                    },
+                    '\\' => {
+                        try w.writeAll("\\\\");
+                        i += 1;
+                    },
+                    0x08 => {
+                        try w.writeAll("\\b");
+                        i += 1;
+                    },
+                    0x0C => {
+                        try w.writeAll("\\f");
+                        i += 1;
+                    },
+                    '\n' => {
+                        try w.writeAll("\\n");
+                        i += 1;
+                    },
+                    '\r' => {
+                        try w.writeAll("\\r");
+                        i += 1;
+                    },
+                    '\t' => {
+                        try w.writeAll("\\t");
+                        i += 1;
+                    },
+                    0x00...0x07, 0x0B, 0x0E...0x1F => {
+                        const esc = [6]u8{ '\\', 'u', '0', '0', hex[b >> 4], hex[b & 0x0F] };
+                        try w.writeAll(&esc);
+                        i += 1;
+                    },
+                    0xED => {
+                        if (simd.decodeWtf8Surrogate(s[i..])) |surrogate| {
+                            const esc = [6]u8{
+                                '\\',
+                                'u',
+                                hex[@intCast((surrogate >> 12) & 0xF)],
+                                hex[@intCast((surrogate >> 8) & 0xF)],
+                                hex[@intCast((surrogate >> 4) & 0xF)],
+                                hex[@intCast(surrogate & 0xF)],
+                            };
+                            try w.writeAll(&esc);
+                            i += 3;
+                        } else {
+                            try w.writeByte(b);
+                            i += 1;
+                        }
+                    },
+                    else => unreachable,
+                }
+                run_start = i;
+            } else {
+                i += 1;
             }
         }
+        if (s.len > run_start) try w.writeAll(s[run_start..]);
     }
-    out.append(allocator, '"') catch return error.OutOfMemory;
+    try w.writeByte('"');
 }
 
-/// Validate JSON syntax with zero heap allocations (for depth <= 1024).
+fn checkedNeed(len: usize, comptime factor: usize, comptime extra: usize) JSONError!usize {
+    const scaled = if (factor == 1)
+        len
+    else
+        std.math.mul(usize, len, factor) catch return error.OutOfMemory;
+    return std.math.add(usize, scaled, extra) catch return error.OutOfMemory;
+}
+
+fn appendQuotedString(allocator: Allocator, out: *std.ArrayList(u8), s: []const u8, clean_ascii: bool) JSONError!void {
+    const need = if (clean_ascii)
+        try checkedNeed(s.len, 1, 2)
+    else
+        try checkedNeed(s.len, 6, 34);
+    out.ensureUnusedCapacity(allocator, need) catch return error.OutOfMemory;
+    const dst = out.items.ptr + out.items.len;
+    const end_ptr = if (clean_ascii)
+        simd.writeCleanStringRaw(dst, s)
+    else
+        simd.writeQuotedStringRaw(dst, s);
+    out.items.len += @intFromPtr(end_ptr) - @intFromPtr(dst);
+}
+
+/// Validate JSON syntax with zero heap allocations (hard ceiling: `DEFAULT_MAX_DEPTH` = 1024).
 pub fn validate(text: []const u8) JSONError!void {
     return validateWithOptions(text, .{});
 }
 
-/// Validate JSON syntax with custom options (zero heap allocations for depth <= 1024).
+/// Validate JSON syntax with custom options and zero heap allocations.
+///
+/// Note: Because this validator uses a fixed stack-allocated bitset (zero heap
+/// allocations), `opts.max_depth` has a hard ceiling of `DEFAULT_MAX_DEPTH` (1024);
+/// values above 1024 are capped to 1024. Use `validateAlloc()` when validating
+/// inputs requiring `max_depth > 1024`.
 pub fn validateWithOptions(text: []const u8, opts: ParseOptions) JSONError!void {
     // Bit-packed stack: 1 bit per depth level (1 = object, 0 = array).
     // 1024 levels take only 128 bytes on the stack!
     var inline_bits: [(DEFAULT_MAX_DEPTH + 63) / 64]u64 = @splat(0);
-    const max_depth = opts.max_depth;
-    if (max_depth > DEFAULT_MAX_DEPTH) {
-        // Rare path: caller explicitly asked for >1024 depth in zero-alloc validator;
-        // cap at DEFAULT_MAX_DEPTH unless parsed with an allocator.
-        return validateInternal(text, &inline_bits, DEFAULT_MAX_DEPTH, opts.strict_utf8);
-    }
+    const max_depth = @min(opts.max_depth, DEFAULT_MAX_DEPTH);
     return validateInternal(text, &inline_bits, max_depth, opts.strict_utf8);
+}
+
+/// Validate JSON syntax with arbitrary `opts.max_depth`.
+///
+/// Uses the zero-allocation stack bitset when `opts.max_depth <= DEFAULT_MAX_DEPTH`
+/// and allocates a heap bitset only for depths exceeding 1024.
+pub fn validateAlloc(allocator: Allocator, text: []const u8, opts: ParseOptions) JSONError!void {
+    if (opts.max_depth <= DEFAULT_MAX_DEPTH) {
+        return validateWithOptions(text, opts);
+    }
+    const words = (@as(usize, opts.max_depth) + 63) / 64;
+    const bits = allocator.alloc(u64, words) catch return error.OutOfMemory;
+    defer allocator.free(bits);
+    @memset(bits, 0);
+    return validateInternal(text, bits, opts.max_depth, opts.strict_utf8);
 }
 
 fn validateInternal(text: []const u8, bits: []u64, max_depth: u32, strict_utf8: bool) JSONError!void {

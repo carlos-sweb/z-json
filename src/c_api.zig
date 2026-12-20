@@ -8,6 +8,7 @@ const zjson = @import("zjson.zig");
 
 const alloc = std.heap.smp_allocator;
 const INVALID_INDEX: usize = std.math.maxInt(usize);
+const INVALID_TAG: u32 = std.math.maxInt(u32);
 
 pub const ZJsonStr = extern struct {
     ptr: ?[*]const u8,
@@ -15,6 +16,7 @@ pub const ZJsonStr = extern struct {
 };
 
 const empty_str: ZJsonStr = .{ .ptr = "", .len = 0 };
+const null_str: ZJsonStr = .{ .ptr = null, .len = 0 };
 
 fn toStr(s: []const u8) ZJsonStr {
     return if (s.len == 0) empty_str else .{ .ptr = s.ptr, .len = s.len };
@@ -76,12 +78,12 @@ pub export fn zjson_free(doc: ?*zjson.Document) callconv(.c) void {
 }
 
 pub export fn zjson_stringify(doc: ?*const zjson.Document, indent_spaces: usize) callconv(.c) ZJsonStr {
-    const d = doc orelse return empty_str;
+    const d = doc orelse return null_str;
     const s = if (indent_spaces == 0)
-        d.stringify(alloc) catch return empty_str
+        d.stringify(alloc) catch return null_str
     else
-        d.stringifyPretty(alloc, @min(indent_spaces, zjson.limits.max_indent_spaces)) catch return empty_str;
-    return if (s.len == 0) empty_str else .{ .ptr = s.ptr, .len = s.len };
+        d.stringifyPretty(alloc, @min(indent_spaces, zjson.limits.max_indent_spaces)) catch return null_str;
+    return if (s.len == 0) null_str else .{ .ptr = s.ptr, .len = s.len };
 }
 
 pub export fn zjson_string_free(s: ZJsonStr) callconv(.c) void {
@@ -101,8 +103,8 @@ pub export fn zjson_doc_node_count(doc: ?*const zjson.Document) callconv(.c) usi
 }
 
 pub export fn zjson_node_tag(doc: ?*const zjson.Document, idx: usize) callconv(.c) u32 {
-    const d = doc orelse return @backingInt(zjson.NodeTag.null_val);
-    if (idx >= d.nodes.len) return @backingInt(zjson.NodeTag.null_val);
+    const d = doc orelse return INVALID_TAG;
+    if (idx >= d.nodes.len) return INVALID_TAG;
     return @backingInt(d.nodes[idx].tag());
 }
 
@@ -178,7 +180,7 @@ pub export fn zjson_object_first(doc: ?*const zjson.Document, obj_idx: usize) ca
 
 pub export fn zjson_object_next(doc: ?*const zjson.Document, obj_idx: usize, key_idx: usize) callconv(.c) usize {
     const d = doc orelse return INVALID_INDEX;
-    if (obj_idx >= d.nodes.len or key_idx <= obj_idx or key_idx + 1 >= d.nodes.len) return INVALID_INDEX;
+    if (obj_idx >= d.nodes.len or key_idx <= obj_idx or key_idx >= d.nodes.len or d.nodes.len - key_idx < 2) return INVALID_INDEX;
     const obj = d.nodes[obj_idx];
     if (obj.tag() != .object) return INVALID_INDEX;
     const end_idx = obj_idx + @as(usize, @intCast(obj.payload.u));
@@ -194,7 +196,7 @@ pub export fn zjson_object_key(doc: ?*const zjson.Document, key_idx: usize) call
 
 pub export fn zjson_object_val(doc: ?*const zjson.Document, key_idx: usize) callconv(.c) usize {
     const d = doc orelse return INVALID_INDEX;
-    if (key_idx + 1 >= d.nodes.len) return INVALID_INDEX;
+    if (key_idx >= d.nodes.len or d.nodes.len - key_idx < 2) return INVALID_INDEX;
     return key_idx + 1;
 }
 

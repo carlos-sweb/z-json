@@ -1,6 +1,6 @@
 .{
     .name = .zjson,
-    .version = "1.0.0",
+    .version = "1.0.1",
     .minimum_zig_version = "0.17.0",
     .fingerprint = 0x3f03f52aefd1391d,
     .description = "High-performance 100% pure-Zig RFC 8259 SIMD JSON parser, flat-arena DOM, validator, and C-ABI library",

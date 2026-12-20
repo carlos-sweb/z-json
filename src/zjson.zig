@@ -14,7 +14,7 @@
 
 const std = @import("std");
 
-pub const version = "1.0.0";
+pub const version = "1.0.1";
 pub const abi_version: u32 = 1;
 
 pub const limits = struct {
@@ -41,8 +41,12 @@ pub const ObjectEntry = document.ObjectEntry;
 /// Validate strict RFC 8259 JSON syntax with zero heap allocations (depth <= 1024).
 pub const validate = document.validate;
 
-/// Validate JSON syntax with custom options (`max_depth`, `strict_utf8`).
+/// Validate JSON syntax with custom options and zero heap allocations
+/// (hard ceiling `DEFAULT_MAX_DEPTH` = 1024).
 pub const validateWithOptions = document.validateWithOptions;
+
+/// Validate JSON syntax with arbitrary `opts.max_depth` (allocates only for depth > 1024).
+pub const validateAlloc = document.validateAlloc;
 
 /// Parse strict RFC 8259 JSON text into a single-allocation flat-arena `Document`.
 /// Release all memory in O(1) via `doc.deinit()`.
